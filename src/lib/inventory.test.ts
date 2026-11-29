@@ -20,6 +20,18 @@ describe("Inventário Coopsintra", () => {
     expect(merged.find((r) => r.loja === "CO")?.contado).toBe(5);
   });
 
+  it("mantém o mesmo artigo separado quando o lote é diferente", () => {
+    const inventories = new Map([["inv-al", { id: "inv-al", loja: "AL" }]]);
+    const merged = mergeCounts([
+      { inventario_id: "inv-al", codigo_artigo: "40010001", lote: "L001", codigo_barras_lido: "5601", quantidade: 3, utilizador_id: null, dispositivo_id: null, contado_em: "" },
+      { inventario_id: "inv-al", codigo_artigo: "40010001", lote: "L001", codigo_barras_lido: "5601", quantidade: 2, utilizador_id: null, dispositivo_id: null, contado_em: "" },
+      { inventario_id: "inv-al", codigo_artigo: "40010001", lote: "L002", codigo_barras_lido: "5601", quantidade: 7, utilizador_id: null, dispositivo_id: null, contado_em: "" },
+    ], inventories);
+    expect(merged).toHaveLength(2);
+    expect(merged.find((r) => r.lote === "L001")?.contado).toBe(5);
+    expect(merged.find((r) => r.lote === "L002")?.contado).toBe(7);
+  });
+
   it("importa o layout real do Excel Primavera e separa o stock por armazém", () => {
     const parsed = parsePrimaveraRows([
       ["cod barras", "Artigo", "Descrição", "Stock Atual", "Últ. Preço de Compra (Artigo)", "Armazém"],
