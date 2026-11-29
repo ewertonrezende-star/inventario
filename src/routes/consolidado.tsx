@@ -31,7 +31,7 @@ function ConsolidatedPage() {
       const ids = active.map((inv: any) => inv.id);
       for (let i = 0; i < ids.length; i += 100) {
         const { data, error } = await db.from("inv_contagens")
-          .select("inventario_id,codigo_artigo,codigo_barras_lido,quantidade,utilizador_id,contado_por,dispositivo_id,contado_em")
+          .select("inventario_id,codigo_artigo,lote,codigo_barras_lido,quantidade,utilizador_id,contado_por,dispositivo_id,contado_em")
           .in("inventario_id", ids.slice(i, i + 100));
         if (error) throw error;
         counts = counts.concat((data ?? []) as CountRow[]);
@@ -92,14 +92,15 @@ function ConsolidatedPage() {
 
   async function deleteRow(row: MergedRow) {
     const confirmed = window.confirm(
-      `Tem a certeza de que deseja excluir a contagem do artigo ${row.codigo_artigo} da loja ${row.loja}? Esta ação não pode ser desfeita.`
+      `Tem a certeza de que deseja excluir a contagem do artigo ${row.codigo_artigo}${row.lote ? ` (lote ${row.lote})` : ""} da loja ${row.loja}? Esta ação não pode ser desfeita.`
     );
     if (!confirmed) return;
     try {
-      const { error } = await db.from("inv_contagens")
-        .delete()
+      let query = db.from("inv_contagens").delete()
         .eq("inventario_id", row.inventario_id)
         .eq("codigo_artigo", row.codigo_artigo);
+      query = row.lote ? query.eq("lote", row.lote) : query.is("lote", null);
+      const { error } = await query;
       if (error) throw error;
       toast.success("Linha excluída do Consolidado.");
       await load();
@@ -109,17 +110,23 @@ function ConsolidatedPage() {
   }
 
   function exportCsv() {
-    const lines = ["loja;artigo;codigo_barras;descricao;contado;stock_loja;stock_primavera;diferenca;preco_custo;valor_contado;contado_por"];
+    const lines = ["Cod Barras;artigo;descricao;Lote;contado;stock_primavera;diferenca;preco_custo;valor_contado;valor diferença;contado_por"];
+    const csvValue = (value: unknown) => {
+      const text = String(value ?? "");
+      return /[;"\\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
+    const decimal = (value: number | null | undefined) => value == null ? "" : String(value).replace(".", ",");
     for (const row of filtered) {
-      const diff = row.stock == null ? "" : row.contado - row.stock;
+      const diff = row.stock == null ? null : row.contado - row.stock;
+      const countedValue = row.preco == null ? null : row.contado * row.preco;
+      const differenceValue = row.preco == null || diff == null ? null : diff * row.preco;
       lines.push([
-        row.loja, row.codigo_artigo, row.codigos_barras.join(" / "), row.descricao.replace(/;/g, ","),
-        row.contado, row.stock ?? "", row.stockOriginal ?? "", diff,
-        row.preco ?? "", row.preco == null ? "" : (row.contado * row.preco).toFixed(2),
-        row.utilizadores.join(" / "),
-      ].map((v) => String(v).replace(".", ",")).join(";"));
+        row.codigos_barras.join(" / "), row.codigo_artigo, row.descricao, row.lote ?? "",
+        decimal(row.contado), decimal(row.stockOriginal), decimal(diff), decimal(row.preco),
+        decimal(countedValue), decimal(differenceValue), row.utilizadores.join(" / "),
+      ].map(csvValue).join(";"));
     }
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob(["\\uFEFF" + lines.join("\\n")], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `consolidado_${store}_${new Date().toISOString().slice(0, 10)}.csv`;
@@ -142,12 +149,12 @@ function ConsolidatedPage() {
       </section>
       <div className="flex flex-wrap gap-2">{[{ code: "ALL", name: "Todas" }, ...availableStores].map((s) => <button key={s.code} onClick={() => setStore(s.code)} className={`rounded-full border px-4 py-2 text-sm font-semibold ${store === s.code ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{s.code === "ALL" ? "Todas as lojas" : `${s.code} · ${s.name}`}</button>)}</div>
       <section className="overflow-hidden rounded-xl border bg-card shadow-sm">
-        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="bg-muted text-left"><tr><th className="p-3">Loja</th><th className="p-3">Artigo</th><th className="p-3">Descrição</th><th className="p-3 text-right">Contado</th><th className="p-3 text-right">Stock loja</th><th className="p-3 text-right">Diferença</th><th className="p-3 text-right">Valor contado</th><th className="p-3">Contado por</th><th className="p-3 text-center">Ação</th></tr></thead><tbody>
+        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="bg-muted text-left"><tr><th className="p-3">Loja</th><th className="p-3">Artigo</th><th className="p-3">Descrição</th><th className="p-3">Lote</th><th className="p-3 text-right">Contado</th><th className="p-3 text-right">Stock loja</th><th className="p-3 text-right">Diferença</th><th className="p-3 text-right">Valor contado</th><th className="p-3">Contado por</th><th className="p-3 text-center">Ação</th></tr></thead><tbody>
           {loading && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">A carregar dados…</td></tr>}
           {!loading && filtered.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">Ainda não existem contagens nos inventários abertos.</td></tr>}
           {filtered.map((row) => {
             const difference = row.stock == null ? null : row.contado - row.stock;
-            return <tr key={`${row.loja}|${row.codigo_artigo}`} className="border-t hover:bg-muted/40"><td className="p-3 font-mono font-bold">{row.loja}</td><td className="p-3 font-mono">{row.codigo_artigo}</td><td className="p-3">{row.descricao}</td><td className="p-3 text-right font-mono font-bold">{row.contado}</td><td className="p-3 text-right font-mono">{row.stock == null ? "—" : row.stock}</td><td className={`p-3 text-right font-mono font-bold ${difference == null ? "" : difference === 0 ? "text-success" : "text-destructive"}`}>{difference == null ? "—" : difference > 0 ? `+${difference}` : difference}</td><td className="p-3 text-right font-mono">{row.preco == null ? "—" : (row.contado * row.preco).toLocaleString("pt-PT", { style: "currency", currency: "EUR" })}</td><td className="p-3 text-muted-foreground">{row.utilizadores.join(", ") || "—"}</td><td className="p-3 text-center"><button onClick={() => void deleteRow(row)} className="rounded-md border border-destructive px-3 py-1.5 font-semibold text-destructive hover:bg-destructive/10">Excluir</button></td></tr>;
+            return <tr key={`${row.loja}|${row.codigo_artigo}|${row.lote ?? ""}`} className="border-t hover:bg-muted/40"><td className="p-3 font-mono font-bold">{row.loja}</td><td className="p-3 font-mono">{row.codigo_artigo}</td><td className="p-3">{row.descricao}</td><td className="p-3">{row.lote || "—"}</td><td className="p-3 text-right font-mono font-bold">{row.contado}</td><td className="p-3 text-right font-mono">{row.stock == null ? "—" : row.stock}</td><td className={`p-3 text-right font-mono font-bold ${difference == null ? "" : difference === 0 ? "text-success" : "text-destructive"}`}>{difference == null ? "—" : difference > 0 ? `+${difference}` : difference}</td><td className="p-3 text-right font-mono">{row.preco == null ? "—" : (row.contado * row.preco).toLocaleString("pt-PT", { style: "currency", currency: "EUR" })}</td><td className="p-3 text-muted-foreground">{row.utilizadores.join(", ") || "—"}</td><td className="p-3 text-center"><button onClick={() => void deleteRow(row)} className="rounded-md border border-destructive px-3 py-1.5 font-semibold text-destructive hover:bg-destructive/10">Excluir</button></td></tr>;
           })}
         </tbody></table></div>
       </section>
