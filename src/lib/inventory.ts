@@ -12,6 +12,7 @@ export type StoreCode = (typeof STORES)[number]["code"];
 export type CountRow = {
   inventario_id: string;
   codigo_artigo: string;
+  lote?: string | null;
   codigo_barras_lido: string | null;
   quantidade: number;
   utilizador_id: string | null;
@@ -23,6 +24,7 @@ export type MergedRow = {
   loja: string;
   inventario_id: string;
   codigo_artigo: string;
+  lote: string | null;
   descricao: string;
   contado: number;
   stock: number | null;
@@ -37,9 +39,10 @@ export function mergeCounts(rows: CountRow[], inventories: Map<string, { loja: s
   for (const row of rows) {
     const inv = inventories.get(row.inventario_id);
     if (!inv) continue;
-    const key = `${inv.loja}|${row.codigo_artigo}`;
+    const lote = row.lote?.trim() || null;
+    const key = `${inv.loja}|${row.codigo_artigo}|${lote ?? ""}`;
     const current = map.get(key) ?? {
-      loja: inv.loja, inventario_id: inv.id, codigo_artigo: row.codigo_artigo,
+      loja: inv.loja, inventario_id: inv.id, codigo_artigo: row.codigo_artigo, lote,
       descricao: "", contado: 0, stock: null, stockOriginal: null, preco: null, utilizadores: [], codigos_barras: [],
     };
     current.contado += Number(row.quantidade || 0);
@@ -49,7 +52,7 @@ export function mergeCounts(rows: CountRow[], inventories: Map<string, { loja: s
     if (!current.utilizadores.includes(person)) current.utilizadores.push(person);
     map.set(key, current);
   }
-  return [...map.values()].sort((a, b) => a.loja.localeCompare(b.loja) || a.codigo_artigo.localeCompare(b.codigo_artigo));
+  return [...map.values()].sort((a, b) => a.loja.localeCompare(b.loja) || a.codigo_artigo.localeCompare(b.codigo_artigo) || (a.lote ?? "").localeCompare(b.lote ?? ""));
 }
 
 export type PrimaveraArticle = { codigo_artigo: string; descricao: string; preco_custo: number | null; ativo: boolean; atualizado_em: string };
