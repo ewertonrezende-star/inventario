@@ -12,7 +12,7 @@ export const Route = createFileRoute("/")({
 });
 
 type Article = { codigo_artigo: string; descricao: string; stock_atual?: number | null };
-type CountEntry = { id: string; codigo_artigo: string; descricao: string; quantidade: number; contado_em: string };
+type CountEntry = { id: string; codigo_artigo: string; lote: string | null; descricao: string; quantidade: number; contado_em: string };
 
 function CountPage() {
   const [name, setName] = useState("");
@@ -24,6 +24,7 @@ function CountPage() {
   const [results, setResults] = useState<Article[]>([]);
   const [current, setCurrent] = useState<Article | null>(null);
   const [qty, setQty] = useState("");
+  const [lote, setLote] = useState("");
   const [quick, setQuick] = useState(false);
   const [manualMode, setManualMode] = useState(false);
   const [manualDescription, setManualDescription] = useState("");
@@ -57,7 +58,7 @@ function CountPage() {
 
   const loadCounts = useCallback(async (inventoryId: string) => {
     const { data, error } = await db.from("inv_contagens")
-      .select("id,codigo_artigo,quantidade,contado_em")
+      .select("id,codigo_artigo,lote,quantidade,contado_em")
       .eq("inventario_id", inventoryId).order("contado_em", { ascending: false });
     if (error) throw error;
     const rows = data ?? [];
@@ -75,9 +76,10 @@ function CountPage() {
     }
     const grouped = new Map<string, CountEntry>();
     for (const row of rows) {
-      const existing = grouped.get(row.codigo_artigo);
+      const groupKey = `${row.codigo_artigo}|${row.lote ?? ""}`;
+      const existing = grouped.get(groupKey);
       if (existing) existing.quantidade += Number(row.quantidade || 0);
-      else grouped.set(row.codigo_artigo, { ...row, descricao: descriptions.get(row.codigo_artigo) ?? "Artigo sem descrição", quantidade: Number(row.quantidade || 0) });
+      else grouped.set(groupKey, { ...row, lote: row.lote ?? null, descricao: descriptions.get(row.codigo_artigo) ?? "Artigo sem descrição", quantidade: Number(row.quantidade || 0) });
     }
     setEntries([...grouped.values()]);
   }, []);
@@ -159,7 +161,7 @@ function CountPage() {
           return;
         }
       }
-      if (quick) {
+      if (quick && !article.codigo_artigo.startsWith("4")) {
         const { error: saveError } = await db.from("inv_contagens").insert({
           inventario_id: inventory.id, codigo_artigo: article.codigo_artigo,
           codigo_barras_lido: scanned, quantidade: 1,
@@ -172,13 +174,13 @@ function CountPage() {
         setTimeout(() => scanRef.current?.focus(), 50);
         return;
       }
-      setCurrent(article); setCode(scanned); setQty(""); setTimeout(() => qtyRef.current?.focus(), 50);
+      setCurrent(article); setCode(scanned); setQty(""); setLote(""); setTimeout(() => qtyRef.current?.focus(), 50);
     } catch (e: any) { toast.error(`Erro ao identificar artigo: ${e.message ?? e}`); }
     finally { setBusy(false); }
   }
 
   async function chooseArticle(article: Article) {
-    setCurrent(article); setQty(""); setTimeout(() => qtyRef.current?.focus(), 50);
+    setCurrent(article); setQty(""); setLote(""); setTimeout(() => qtyRef.current?.focus(), 50);
   }
 
   async function searchArticles(termValue = search) {
@@ -275,12 +277,12 @@ function CountPage() {
     try {
       const { error } = await db.from("inv_contagens").insert({
         inventario_id: inventory.id, codigo_artigo: current.codigo_artigo,
-        codigo_barras_lido: code || null, quantidade,
+        codigo_barras_lido: code || null, lote: current.codigo_artigo.startsWith("4") ? (lote.trim() || null) : null, quantidade,
         utilizador_id: null, contado_por: name.trim(), dispositivo_id: deviceId.current || null,
       });
       if (error) throw error;
       toast.success(`Contagem guardada: ${current.codigo_artigo}`);
-      setCurrent(null); setCode(""); setQty(""); setSearch(""); setResults([]);
+      setCurrent(null); setCode(""); setQty(""); setLote(""); setSearch(""); setResults([]);
       await loadCounts(inventory.id); setTimeout(() => scanRef.current?.focus(), 50);
     } catch (e: any) { toast.error(`Não foi possível gravar: ${e.message ?? e}`); }
     finally { setBusy(false); }
@@ -327,6 +329,7 @@ function CountPage() {
             </form>}
             {current && <form onSubmit={saveCount} className="pda-active mt-4 rounded-xl border-2 border-accent bg-accent/10 p-4">
               <p className="font-mono text-sm text-muted-foreground">{current.codigo_artigo}</p><h3 className="text-lg font-bold">{current.descricao}</h3><p className="mt-1 text-sm text-muted-foreground">Stock Primavera nesta loja: <strong className="font-mono text-foreground">{current.stock_atual == null ? "—" : current.stock_atual}</strong></p>
+              {current.codigo_artigo.startsWith("4") && <div className="mt-3"><label className="block text-sm font-medium">Lote (opcional)</label><input value={lote} onChange={(e) => setLote(e.target.value)} maxLength={80} placeholder="Indica o lote, se aplicável" className="mt-1 w-full max-w-xs rounded-lg border bg-background px-3 py-3" /></div>}
               <div className="mt-3 flex flex-wrap gap-2"><input ref={qtyRef} value={qty} onChange={(e) => setQty(e.target.value)} inputMode="decimal" placeholder="Quantidade" className="w-36 rounded-lg border bg-background px-3 py-3 text-xl font-bold" /><button disabled={busy} className="pda-primary flex-1 rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground">Guardar contagem</button><button type="button" onClick={() => { setCurrent(null); setCode(""); scanRef.current?.focus(); }} className="rounded-lg border px-4 py-3">Cancelar</button></div>
             </form>}
           </div>
@@ -341,10 +344,10 @@ function CountPage() {
 
       <section className="pda-panel rounded-xl border bg-card p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold">Contagens desta loja</h2><p className="text-sm text-muted-foreground">{storeName ?? "Seleciona uma loja"} · atualização automática</p></div><button disabled={!inventory || busy} onClick={() => inventory && void loadCounts(inventory.id)} className="rounded-lg border px-4 py-2 font-semibold">Atualizar</button></div>
-        <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead className="bg-muted text-left"><tr><th className="p-3">Artigo</th><th className="p-3">Descrição</th><th className="p-3 text-right">Contado</th></tr></thead><tbody>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead className="bg-muted text-left"><tr><th className="p-3">Artigo</th><th className="p-3">Descrição</th><th className="p-3">Lote</th><th className="p-3 text-right">Contado</th></tr></thead><tbody>
           {!inventory && <tr><td colSpan={3} className="p-5 text-center text-muted-foreground">Seleciona uma loja para começar.</td></tr>}
           {inventory && entries.length === 0 && <tr><td colSpan={3} className="p-5 text-center text-muted-foreground">Ainda não existem contagens.</td></tr>}
-          {entries.map((row) => <tr key={row.codigo_artigo} className="border-t"><td className="p-3 font-mono font-semibold">{row.codigo_artigo}</td><td className="p-3">{row.descricao}</td><td className="p-3 text-right font-mono font-bold">{row.quantidade}</td></tr>)}
+          {entries.map((row) => <tr key={`${row.codigo_artigo}|${row.lote ?? ""}`} className="border-t"><td className="p-3 font-mono font-semibold">{row.codigo_artigo}</td><td className="p-3">{row.descricao}</td><td className="p-3">{row.lote || "—"}</td><td className="p-3 text-right font-mono font-bold">{row.quantidade}</td></tr>)}
         </tbody></table></div>
       </section>
     </main>
