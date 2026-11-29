@@ -126,7 +126,7 @@ function ConsolidatedPage() {
         decimal(countedValue), decimal(differenceValue), row.utilizadores.join(" / "),
       ].map(csvValue).join(";"));
     }
-    const blob = new Blob(["\\uFEFF" + lines.join("\\n")], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `consolidado_${store}_${new Date().toISOString().slice(0, 10)}.csv`;
